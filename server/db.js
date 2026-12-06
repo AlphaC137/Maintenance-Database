@@ -1,11 +1,13 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
-dotenv.config();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(__dirname, '.env') });
 
 const { Pool } = pg;
 const USER_ENTITY = 'User';
-const SUPER_ADMIN_EMAIL = 'slebeloane@stallion.co.za';
 const VALID_USER_ROLES = new Set(['super_admin', 'admin', 'maintenance', 'readonly']);
 const VALID_USER_STATUSES = new Set(['active', 'pending', 'disabled', 'deactivated', 'rejected']);
 
@@ -188,7 +190,7 @@ export function deleteEntity(entityName, id) {
   return (async () => {
     if (entityName === USER_ENTITY) {
       const user = await getEntityById(entityName, id);
-      if (user && (user.role === 'super_admin' || normalizeEmail(user.email) === SUPER_ADMIN_EMAIL)) {
+      if (user && user.role === 'super_admin') {
         throw new EntityError('The Super Admin account cannot be deleted.', 403);
       }
     }

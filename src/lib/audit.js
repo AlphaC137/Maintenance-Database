@@ -1,6 +1,6 @@
 import { base44 } from "@/api/base44Client";
 
-export async function logAudit({ action, entityType, entityId, entityName, oldValue, newValue, description }) {
+export async function logAudit({ action, entityType, entityId, entityName, oldValue, newValue, description, actorEmail }) {
   try {
     const user = await base44.auth.me().catch(() => null);
     await base44.entities.AuditLog.create({
@@ -11,7 +11,7 @@ export async function logAudit({ action, entityType, entityId, entityName, oldVa
       old_value: oldValue ? JSON.stringify(oldValue) : "",
       new_value: newValue ? JSON.stringify(newValue) : "",
       description: description || "",
-      user_email: user?.email || ""
+      user_email: actorEmail || user?.email || ""
     });
   } catch (e) {
     // audit failures should never break the main operation

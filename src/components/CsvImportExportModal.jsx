@@ -4,6 +4,35 @@ import { Button } from "@/components/ui/button";
 import { Download, Upload, FileSpreadsheet, CheckCircle2, AlertCircle } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { toast } from "sonner";
+import { logAudit } from "@/lib/audit";
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') { cell += '"'; i += 1; }
+      else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"') quoted = true;
+    else if (char === ',') { row.push(cell); cell = ""; }
+    else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += char;
+  }
+  if (quoted) throw new Error("CSV contains an unterminated quoted field.");
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((v) => v.trim()));
+}
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
 
 export default function CsvImportExportModal({ open, onOpenChange, sites = [], onImportComplete }) {
   const [importing, setImporting] = useState(false);
@@ -20,32 +49,34 @@ export default function CsvImportExportModal({ open, onOpenChange, sites = [], o
 
     const rows = sites.map((s) => [
       s.id || "",
-      `"${(s.site_name || "").replace(/"/g, '""')}"`,
-      `"${(s.site_code || "").replace(/"/g, '""')}"`,
+      s.site_name || "",
+      s.site_code || "",
       s.platform_id || "",
       s.site_status || "",
       s.monitoring_schedule || "",
-      `"${(s.client_company || "").replace(/"/g, '""')}"`,
-      `"${(s.province || "").replace(/"/g, '""')}"`,
-      `"${(s.region || "").replace(/"/g, '""')}"`,
-      `"${(s.physical_address || "").replace(/"/g, '""')}"`,
-      `"${(s.primary_contact || "").replace(/"/g, '""')}"`,
-      `"${(s.contact_telephone || "").replace(/"/g, '""')}"`,
-      `"${(s.contact_email || "").replace(/"/g, '""')}"`,
+      s.client_company || "",
+      s.province || "",
+      s.region || "",
+      s.physical_address || "",
+      s.primary_contact || "",
+      s.contact_telephone || "",
+      s.contact_email || "",
       s.last_service_date || "",
       s.next_service_due || ""
-    ]);
+    ].map(csvCell));
 
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = [headers.map(csvCell).join(","), ...rows.map((e) => e.join(","))].join("\r\n");
+    const blobUrl = URL.createObjectURL(new Blob(["\uFEFF", csvContent], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.setAttribute("href", blobUrl);
     link.setAttribute("download", `maintenance_sites_export_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
 
     toast.success(`Exported ${sites.length} site(s) to CSV`);
+    logAudit({ action: "sites_exported", entityType: "Site", description: `Exported ${sites.length} sites to CSV` });
   };
 
   const handleFileUpload = async (e) => {
@@ -57,14 +88,14 @@ export default function CsvImportExportModal({ open, onOpenChange, sites = [], o
 
     try {
       const text = await file.text();
-      const lines = text.split("\n").filter((l) => l.trim());
-      if (lines.length <= 1) throw new Error("CSV file is empty or missing data rows.");
+      const rows = parseCsv(text);
+      if (rows.length <= 1) throw new Error("CSV file is empty or missing data rows.");
 
-      const headers = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, "").toLowerCase());
+      const headers = rows[0].map((h) => h.trim().replace(/^\uFEFF/, "").toLowerCase());
       
       let count = 0;
-      for (let i = 1; i < lines.length; i++) {
-        const values = lines[i].split(",").map((v) => v.trim().replace(/^"|"$/g, ""));
+      for (let i = 1; i < rows.length; i++) {
+        const values = rows[i].map((v) => v.trim());
         if (!values[0]) continue;
 
         const siteData = {
@@ -80,6 +111,8 @@ export default function CsvImportExportModal({ open, onOpenChange, sites = [], o
         await base44.entities.Site.create(siteData);
         count++;
       }
+
+      await logAudit({ action: "sites_imported", entityType: "Site", description: `Imported ${count} site(s) from CSV` });
 
       setResult({ success: true, count });
       toast.success(`Successfully imported ${count} sites!`);

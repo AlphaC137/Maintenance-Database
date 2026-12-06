@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { ArrowLeft, Pencil, Plus, Trash2, Search, Download, Upload, FileText, Star, FileCheck } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -26,6 +27,7 @@ export default function SiteDetail() {
   const [security, setSecurity] = useState(null);
   const [technical, setTechnical] = useState(null);
   const [documents, setDocuments] = useState([]);
+  const [contacts, setContacts] = useState([]);
   const [activity, setActivity] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editSite, setEditSite] = useState(false);
@@ -37,13 +39,14 @@ export default function SiteDetail() {
     try {
       const s = await base44.entities.Site.get(id);
       setSite(s);
-      const [pls, cm, sec, tec, docs, act] = await Promise.all([
+      const [pls, cm, sec, tec, docs, act, contactRows] = await Promise.all([
         base44.entities.Platform.list(),
         base44.entities.Camera.filter({ site_id: id }),
         base44.entities.SecurityInfo.filter({ site_id: id }),
         base44.entities.TechnicalInfo.filter({ site_id: id }),
         base44.entities.Document.filter({ site_id: id }),
-        base44.entities.AuditLog.filter({ entity_id: id })
+        base44.entities.AuditLog.filter({ entity_id: id }),
+        base44.entities.Contact.filter({ site_id: id }).catch(() => [])
       ]);
       setPlatforms(pls);
       setPlatform(pls.find((p) => p.id === s.platform_id));
@@ -52,6 +55,7 @@ export default function SiteDetail() {
       setTechnical(tec[0] || null);
       setDocuments(docs.sort((a, b) => new Date(b.created_date) - new Date(a.created_date)));
       setActivity(act.sort((a, b) => new Date(b.created_date) - new Date(a.created_date)));
+      setContacts(contactRows);
     } finally {
       setLoading(false);
     }
@@ -106,7 +110,7 @@ export default function SiteDetail() {
         <TabsList className="flex h-auto flex-wrap gap-1 bg-muted/60 p-1">
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="cameras">Cameras ({cameras.length})</TabsTrigger>
-          <TabsTrigger value="client">Client</TabsTrigger>
+          <TabsTrigger value="client">Client & Contacts ({contacts.length})</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>
           <TabsTrigger value="technical">Technical</TabsTrigger>
           <TabsTrigger value="sop">SOP</TabsTrigger>
@@ -114,11 +118,11 @@ export default function SiteDetail() {
           <TabsTrigger value="activity">Activity</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="general"><GeneralTab site={site} platform={platform} onEdit={() => setEditSite(true)} canEdit={canEdit(user)} /></TabsContent>
+        <TabsContent value="general"><div className="space-y-4"><GeneralTab site={site} platform={platform} onEdit={() => setEditSite(true)} canEdit={canEdit(user)} /><LinkedContacts contacts={contacts} siteId={id} /></div></TabsContent>
         <TabsContent value="cameras">
           <CamerasTab cameras={cameras} onAdd={() => { setEditingCamera(null); setCameraDialog(true); }} onEdit={(c) => { setEditingCamera(c); setCameraDialog(true); }} onDelete={deleteCamera} canEdit={canEdit(user)} canDelete={canDelete(user)} />
         </TabsContent>
-        <TabsContent value="client"><ClientTab site={site} onEdit={() => setEditSite(true)} canEdit={canEdit(user)} /></TabsContent>
+        <TabsContent value="client"><ClientTab site={site} contacts={contacts} onEdit={() => setEditSite(true)} canEdit={canEdit(user)} /></TabsContent>
         <TabsContent value="security"><InfoTab siteId={id} siteName={site.site_name} record={security} entityName="SecurityInfo" fields={SECURITY_FIELDS} onLoad={load} setLocal={setSecurity} canEdit={canEdit(user)} /></TabsContent>
         <TabsContent value="technical"><InfoTab siteId={id} siteName={site.site_name} record={technical} entityName="TechnicalInfo" fields={TECHNICAL_FIELDS} onLoad={load} setLocal={setTechnical} canEdit={canEdit(user)} /></TabsContent>
         <TabsContent value="sop"><SopTab site={site} documents={documents.filter((d) => d.file_type === "SOP")} onReload={load} canEdit={canEdit(user)} /></TabsContent>
@@ -185,7 +189,7 @@ function GeneralTab({ site, platform, onEdit, canEdit }) {
   );
 }
 
-function ClientTab({ site, onEdit, canEdit }) {
+function ClientTab({ site, contacts, onEdit, canEdit }) {
   return (
     <Card>
       <CardHeader title="Client & Contacts" action={canEdit && <Button size="sm" variant="outline" onClick={onEdit}><Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit</Button>} />
@@ -198,8 +202,15 @@ function ClientTab({ site, onEdit, canEdit }) {
         <Field label="After hours contact" value={site.after_hours_contact} />
         <Field label="Site manager" value={site.site_manager} />
       </dl>
+      {contacts.length > 0 && <div className="mt-5 border-t border-border pt-4"><h3 className="mb-3 text-sm font-semibold">Linked contacts</h3><div className="grid gap-3 sm:grid-cols-2">{contacts.map((contact) => <div key={contact.id} className="rounded-lg border border-border p-3"><p className="font-medium">{contact.name || contact.full_name || contact.contact_name || "Unnamed contact"}</p><p className="text-sm text-muted-foreground">{contact.email || contact.contact_email || ""}</p><p className="text-sm text-muted-foreground">{contact.telephone || contact.phone || contact.contact_telephone || ""}</p></div>)}</div></div>}
     </Card>
   );
+}
+
+function LinkedContacts({ contacts, siteId }) {
+  return <Card><CardHeader title={`Contacts (${contacts.length})`} action={<Button asChild size="sm" variant="outline"><Link to={`/contacts?site=${siteId}`}>Manage contacts</Link></Button>} />
+    {contacts.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{contacts.map((contact) => <div key={contact.id} className="rounded-lg border border-border p-3"><p className="font-medium">{contact.name || contact.full_name || contact.contact_name || "Unnamed contact"}</p><p className="text-sm text-muted-foreground">{contact.email || contact.contact_email || "No email"}</p><p className="text-sm text-muted-foreground">{contact.telephone || contact.phone || contact.contact_telephone || "No phone"}</p>{(contact.address || contact.physical_address || contact.site_address) && <p className="mt-1 text-xs text-muted-foreground">{contact.address || contact.physical_address || contact.site_address}</p>}</div>)}</div> : <p className="text-sm text-muted-foreground">No contacts are linked to this site yet. Use Manage contacts to add or match one by address.</p>}
+  </Card>;
 }
 
 const SECURITY_FIELDS = [

@@ -1,6 +1,7 @@
 import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
+  Radio,
   MapPin,
   Server,
   FileText,
@@ -8,15 +9,32 @@ import {
   Settings,
   Cctv,
   X,
-  Building2
+  Building2,
+  ContactRound,
+  DatabaseZap,
+  HeartPulse,
+  Activity,
+  Eye,
+  Sparkles,
+  FileSpreadsheet,
+  Wifi
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const nav = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/control-room", label: "Control Room", icon: Radio },
   { to: "/sites", label: "Sites", icon: MapPin },
   { to: "/clients", label: "Clients", icon: Building2 },
+  { to: "/contacts", label: "Contacts", icon: ContactRound },
   { to: "/platforms", label: "Platforms", icon: Server },
+  { to: "/fleet-sync", label: "Fleet Sync", icon: DatabaseZap },
+  { to: "/fleet-health", label: "Fleet Health", icon: HeartPulse },
+  { to: "/lytehouse-health", label: "Lytehouse Health", icon: Wifi },
+  { to: "/camera-views", label: "Camera Views & Rules", icon: Eye },
+  { to: "/alert-reports", label: "Alert Report Studio", icon: Sparkles },
+  { to: "/sop-studio", label: "Camera Review SOP", icon: FileSpreadsheet },
+  { to: "/activity", label: "Activity Log", icon: Activity },
   { to: "/reports", label: "Reports", icon: FileText },
   { to: "/audit", label: "Audit Log", icon: ScrollText },
   { to: "/settings", label: "Settings", icon: Settings }

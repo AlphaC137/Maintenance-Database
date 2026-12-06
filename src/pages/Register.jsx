@@ -31,6 +31,10 @@ export default function Register() {
     setLoading(true);
     try {
       const result = await register(email, password, fullName);
+      if (result?.isFirstUser) {
+        navigate("/");
+        return;
+      }
       if (result?.pending) {
         setRegistered(true);
       }

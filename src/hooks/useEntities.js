@@ -23,7 +23,7 @@ export function useCameras(siteId) {
     queryKey: ['cameras', siteId],
     queryFn: () => siteId ? base44.entities.Camera.filter({ site_id: siteId }) : base44.entities.Camera.list(),
     staleTime: 1000 * 60 * 2,
-    enabled: siteId !== undefined,
+    enabled: true,
   });
 }
 

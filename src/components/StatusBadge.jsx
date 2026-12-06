@@ -1,3 +1,4 @@
+import React, { memo } from "react";
 import { cn } from "@/lib/utils";
 
 const STATUS_STYLES = {
@@ -8,7 +9,7 @@ const STATUS_STYLES = {
   Maintenance: "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400"
 };
 
-export default function StatusBadge({ status }) {
+function StatusBadge({ status }) {
   return (
     <span
       className={cn(
@@ -21,3 +22,5 @@ export default function StatusBadge({ status }) {
     </span>
   );
 }
+
+export default memo(StatusBadge);

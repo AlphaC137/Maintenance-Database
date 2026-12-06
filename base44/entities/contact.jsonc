@@ -1,0 +1,29 @@
+{
+  "name": "Contact",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string" },
+    "full_name": { "type": "string" },
+    "contact_name": { "type": "string" },
+    "email": { "type": "string" },
+    "contact_email": { "type": "string" },
+    "telephone": { "type": "string" },
+    "phone": { "type": "string" },
+    "contact_telephone": { "type": "string" },
+    "address": { "type": "string" },
+    "contact_address": { "type": "string" },
+    "physical_address": { "type": "string" },
+    "site_address": { "type": "string" },
+    "street_address": { "type": "string" },
+    "site_location": { "type": "string" },
+    "business_address": { "type": "string" },
+    "postal_address": { "type": "string" },
+    "location": { "type": "string" },
+    "company": { "type": "string" },
+    "client_company": { "type": "string" },
+    "site_id": { "type": "string" },
+    "site_name": { "type": "string" },
+    "group_id": { "type": "string" },
+    "group_name": { "type": "string" }
+  }
+}

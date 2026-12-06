@@ -41,13 +41,26 @@ export default function Clients() {
 
   const siteCount = (company) => sites.filter((s) => s.client_company?.toLowerCase() === company?.toLowerCase()).length;
 
+  const directory = useMemo(() => {
+    const byName = new Map(clients.map((c) => [c.company_name?.trim().toLowerCase(), c]));
+    sites.filter((s) => s.client_company?.trim()).forEach((s) => {
+      const key = s.client_company.trim().toLowerCase();
+      if (!byName.has(key)) byName.set(key, {
+        id: `site-company:${key}`, company_name: s.client_company.trim(),
+        primary_contact_name: s.primary_contact || "", primary_contact_email: s.contact_email || "",
+        primary_contact_phone: s.contact_telephone || "", aggregated: true
+      });
+    });
+    return Array.from(byName.values()).sort((a, b) => a.company_name.localeCompare(b.company_name));
+  }, [clients, sites]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return clients;
-    return clients.filter((c) =>
+    if (!q) return directory;
+    return directory.filter((c) =>
       `${c.company_name} ${c.primary_contact_name} ${c.primary_contact_email} ${c.primary_contact_phone}`.toLowerCase().includes(q)
     );
-  }, [clients, search]);
+  }, [directory, search]);
 
   const openCreate = () => { setEditing(null); setDialog(true); };
   const openEdit = (c) => { setEditing(c); setDialog(true); };
@@ -111,7 +124,7 @@ export default function Clients() {
                 <tr key={i}><td colSpan={6} className="px-3 py-3"><div className="h-5 animate-pulse rounded bg-muted" /></td></tr>
               )) : filtered.map((c) => (
                 <tr key={c.id} className="hover:bg-accent/40">
-                  <td className="px-3 py-3 font-medium">{c.company_name}</td>
+                  <td className="px-3 py-3 font-medium">{c.company_name}{c.aggregated && <span className="ml-2 rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">From sites</span>}</td>
                   <td className="px-3 py-3 text-muted-foreground">{c.primary_contact_name || "—"}</td>
                   <td className="px-3 py-3 text-muted-foreground">{c.primary_contact_phone || "—"}</td>
                   <td className="px-3 py-3 text-muted-foreground">{c.primary_contact_email || "—"}</td>
@@ -122,8 +135,8 @@ export default function Clients() {
                   </td>
                   <td className="px-3 py-3">
                     <div className="flex gap-1">
-                      <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => openEdit(c)} disabled={!canEdit(user)}><Pencil className="h-3.5 w-3.5" /></Button>
-                      <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive" onClick={() => remove(c)} disabled={!canDelete(user)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                      {!c.aggregated && <><Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => openEdit(c)} disabled={!canEdit(user)}><Pencil className="h-3.5 w-3.5" /></Button>
+                      <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive" onClick={() => remove(c)} disabled={!canDelete(user)}><Trash2 className="h-3.5 w-3.5" /></Button></>}
                     </div>
                   </td>
                 </tr>

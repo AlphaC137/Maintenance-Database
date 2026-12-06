@@ -24,7 +24,7 @@ export default function CommandPalette({ open, onOpenChange }) {
   useEffect(() => {
     if (open) {
       Promise.all([
-        base44.entities.Site.list("-created_date", 200),
+        base44.entities.Site.list("-created_date", 5000),
         base44.entities.Platform.list()
       ]).then(([st, pl]) => {
         setSites(st);
@@ -39,6 +39,11 @@ export default function CommandPalette({ open, onOpenChange }) {
     onOpenChange(false);
     action();
   };
+
+  const matchingSites = sites.filter((site) =>
+    `${site.site_name || ""} ${site.site_code || ""} ${site.client_company || ""} ${site.province || ""}`
+      .toLowerCase().includes(query.trim().toLowerCase())
+  ).slice(0, 15);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 pt-20 backdrop-blur-sm animate-in fade-in-0">
@@ -89,6 +94,9 @@ export default function CommandPalette({ open, onOpenChange }) {
                 <Users className="h-4 w-4 text-blue-500" />
                 <span>Clients</span>
               </Command.Item>
+              <Command.Item onSelect={() => runCommand(() => navigate("/contacts"))} className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-accent aria-selected:bg-accent">
+                <Users className="h-4 w-4 text-cyan-500" /><span>Contacts</span>
+              </Command.Item>
 
               <Command.Item
                 onSelect={() => runCommand(() => navigate("/platforms"))}
@@ -118,7 +126,7 @@ export default function CommandPalette({ open, onOpenChange }) {
             <Command.Separator className="my-1.5 h-px bg-border" />
 
             <Command.Group heading="Sites" className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
-              {sites.slice(0, 15).map((s) => (
+              {matchingSites.map((s) => (
                 <Command.Item
                   key={s.id}
                   value={`${s.site_name} ${s.site_code} ${s.client_company} ${s.province}`}

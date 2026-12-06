@@ -1,0 +1,34 @@
+FROM python:3.11-slim
+
+# Install system dependencies: Carlito fonts for Stallion branding, libgomp, libgl, libxcb, and curl
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    fonts-crosextra-carlito \
+    libgomp1 \
+    libgl1 \
+    libglib2.0-0 \
+    libxcb1 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install Python requirements
+COPY requirements-report.txt ./
+RUN pip install --no-cache-dir -r requirements-report.txt
+
+# Copy application scripts and assets
+COPY alert_report_engine.py alert_report_host_service.py sop_engine.py ./
+COPY report_engine/ ./report_engine/
+
+ENV PYTHONUNBUFFERED=1
+ENV PORT=5005
+ENV REPORTS_DIR=/app/reports
+
+RUN mkdir -p /app/reports
+
+EXPOSE 5005
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=5 \
+    CMD curl -f http://localhost:5005/api/alert-reports/health || exit 1
+
+CMD ["python", "alert_report_host_service.py"]

@@ -1,18 +1,7 @@
 import { initialSeedData } from '@/lib/seedData';
 
-const STORAGE_KEY = 'cctv_maintenance_local_db_v1';
-const CURRENT_USER_KEY = 'cctv_maintenance_current_user_v1';
-
-// Super admin credentials — password is SHA-256 of 'Stallion_2550'
-const SUPER_ADMIN_EMAIL = 'slebeloane@stallion.co.za';
-const SUPER_ADMIN_HASH = '5063d4f4a3c6d2336b0ce8197542a9012e24c985c8c03dce804e66f8fbf411ed';
-const SUPER_ADMIN_USER = {
-  id: 'usr_super_admin',
-  email: SUPER_ADMIN_EMAIL,
-  full_name: 'Siyabonga Lebeloane',
-  role: 'super_admin',
-  status: 'active'
-};
+const STORAGE_KEY = 'cctv_maintenance_local_db_v2';
+const CURRENT_USER_KEY = 'cctv_maintenance_current_user_v2';
 
 // Hash a password string with SHA-256 using Web Crypto API
 async function hashPassword(password) {
@@ -25,6 +14,9 @@ async function hashPassword(password) {
 
 function loadStore() {
   try {
+    // Clear out old v1 keys to prevent stale data contamination
+    localStorage.removeItem('cctv_maintenance_local_db_v1');
+    localStorage.removeItem('cctv_maintenance_current_user_v1');
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       return JSON.parse(raw);
@@ -402,12 +394,6 @@ export const base44 = {
       const emailLower = email.trim().toLowerCase();
       const hash = await hashPassword(password);
 
-      // Super admin shortcut
-      if (emailLower === SUPER_ADMIN_EMAIL && hash === SUPER_ADMIN_HASH) {
-        setCurrentUser(SUPER_ADMIN_USER);
-        return SUPER_ADMIN_USER;
-      }
-
       // Look up user in the store / API
       let users = [];
       try {
@@ -424,13 +410,13 @@ export const base44 = {
         throw { status: 401, message: 'Incorrect password.' };
       }
       if (found.status === 'pending') {
-        throw { status: 403, message: 'Your account is pending approval by the administrator.' };
+        throw { status: 403, message: 'Your account is pending approval by an administrator.' };
       }
       if (found.status === 'disabled' || found.status === 'deactivated') {
-        throw { status: 403, message: 'Your account has been disabled. Please contact slebeloane@stallion.co.za.' };
+        throw { status: 403, message: 'Your account has been disabled. Please contact an administrator.' };
       }
       if (found.status === 'rejected') {
-        throw { status: 403, message: 'Your account access has been denied. Contact slebeloane@stallion.co.za.' };
+        throw { status: 403, message: 'Your account access has been denied. Please contact an administrator.' };
       }
 
       const sessionUser = {
@@ -446,9 +432,6 @@ export const base44 = {
 
     async createUser({ email, password, full_name, role = 'readonly', status = 'active' }) {
       const emailLower = email.trim().toLowerCase();
-      if (emailLower === SUPER_ADMIN_EMAIL) {
-        throw { status: 400, message: 'This email is reserved for the Super Admin.' };
-      }
 
       const apiUrl = getApiUrl();
       if (apiUrl) {
@@ -590,7 +573,7 @@ export const base44 = {
       } catch (e) {
         // ignore if user not found
       }
-      if (user && (user.role === 'super_admin' || user.email === SUPER_ADMIN_EMAIL)) {
+      if (user && user.role === 'super_admin') {
         throw { status: 403, message: 'The Super Admin account cannot be deleted.' };
       }
       const result = await entitiesProxy.User.delete(id);
@@ -673,11 +656,6 @@ export const base44 = {
     async register({ email, password, full_name }) {
       const emailLower = email.trim().toLowerCase();
 
-      // Block re-registering as super admin
-      if (emailLower === SUPER_ADMIN_EMAIL) {
-        throw { status: 400, message: 'This email address cannot be used for registration.' };
-      }
-
       let users = [];
       try {
         users = await entitiesProxy.User.list();
@@ -690,14 +668,19 @@ export const base44 = {
         throw { status: 400, message: 'An account with this email already exists.' };
       }
 
+      // If this is the first user ever registered, promote them to Super Admin
+      const isFirstUser = !users || users.length === 0;
+      const role = isFirstUser ? 'super_admin' : 'readonly';
+      const status = isFirstUser ? 'active' : 'pending';
+
       const hash = await hashPassword(password);
       const now = new Date().toISOString();
       const newUser = {
         id: 'usr_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now().toString(36),
         email: emailLower,
         full_name: full_name || emailLower.split('@')[0],
-        role: 'readonly',
-        status: 'pending',
+        role,
+        status,
         password_hash: hash,
         created_date: now,
         updated_date: now
@@ -711,7 +694,19 @@ export const base44 = {
         saveStore(db);
       }
 
-      // Do NOT set current user — they must be approved first
+      if (isFirstUser) {
+        const sessionUser = {
+          id: newUser.id,
+          email: newUser.email,
+          full_name: newUser.full_name,
+          role: newUser.role,
+          status: newUser.status
+        };
+        setCurrentUser(sessionUser);
+        return { isFirstUser: true, user: sessionUser };
+      }
+
+      // Do NOT set current user for non-first users — they must be approved first
       return { pending: true, email: emailLower };
     },
 

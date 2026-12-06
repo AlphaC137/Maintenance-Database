@@ -97,8 +97,67 @@ export default function Reports() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight">Reports</h1>
-        <p className="text-sm text-muted-foreground">Generate and export reports as Excel or CSV</p>
+        <h1 className="font-display text-2xl font-semibold tracking-tight">Reports & Automated Studios</h1>
+        <p className="text-sm text-muted-foreground">Generate executive-grade client reports, SOP workbooks, and CSV/Excel exports</p>
+      </div>
+
+      {/* Featured: Stallion Camera Review SOP Studio (Excel) */}
+      <div className="relative overflow-hidden rounded-2xl border border-red-600/30 bg-gradient-to-r from-red-950/20 via-slate-900/10 to-transparent p-6 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-red-600/15 text-red-600 dark:text-red-400">
+              <FileSpreadsheet className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-display text-lg font-bold text-foreground">Camera Review SOP Studio (Excel)</h3>
+                <span className="rounded-full bg-red-600/15 px-2.5 py-0.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                  NEW SOP BUILDER
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground max-w-xl">
+                Upload Lytehouse Day Overview PDFs or direct image batches (with optional Night PDFs/batches) to produce standard client-ready Camera Review SOP workbooks (like The Willow Estate) with day/night views, suggested adjustments, and monitoring rules.
+              </p>
+            </div>
+          </div>
+          <Button
+            onClick={() => navigate("/sop-studio")}
+            className="bg-red-600 hover:bg-red-700 text-white shrink-0 font-semibold"
+          >
+            Launch SOP Studio
+            <ArrowRight className="ml-2 h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Featured: Stallion Client Alert Activity Report Studio (PDF) */}
+      <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-r from-card to-muted/30 p-6 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Sparkles className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-display text-lg font-bold text-foreground">Client Alert Activity Report Studio (PDF)</h3>
+                <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                  AUTOMATED PDF
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground max-w-xl">
+                Upload 4 monitoring dashboard chart screenshots and camera spreadsheet to automatically compile branded executive-grade client PDF reports.
+              </p>
+            </div>
+          </div>
+          <Button
+            onClick={() => navigate("/alert-reports")}
+            variant="outline"
+            className="shrink-0 font-semibold"
+          >
+            Launch Alert Report Studio
+            <ArrowRight className="ml-2 h-4 w-4" />
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

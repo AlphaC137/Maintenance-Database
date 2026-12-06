@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Plus, ChevronLeft, ChevronRight, Search, ArrowUpDown, Archive, Star, FileSpreadsheet, AlertTriangle, Trash2 } from "lucide-react";
+import { Plus, ChevronLeft, ChevronRight, Search, ArrowUpDown, Archive, Star, FileSpreadsheet, AlertTriangle, Trash2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
@@ -11,6 +11,7 @@ import { canEdit, canDelete } from "@/lib/roles";
 import { useAuth } from "@/lib/AuthContext";
 import { useSites, usePlatforms, useMutateSite } from "@/hooks/useEntities";
 import { base44 } from "@/api/base44Client";
+import { logAudit } from "@/lib/audit";
 
 const PAGE_SIZE = 15;
 const STATUSES = ["Active", "Offline", "Archived"];
@@ -91,12 +92,15 @@ export default function Sites() {
   const bulkArchive = async () => {
     const ids = Array.from(selected);
     await bulkUpdateSites.mutateAsync({ ids, data: { site_status: "Archived" } });
+    await logAudit({ action: "sites_bulk_archived", entityType: "Site", description: `Archived ${ids.length} site(s)`, oldValue: ids, newValue: { site_status: "Archived" } });
     setSelected(new Set());
   };
 
   const bulkMove = async (platformId) => {
     const ids = Array.from(selected);
     await bulkUpdateSites.mutateAsync({ ids, data: { platform_id: platformId } });
+    const target = platforms.find((p) => p.id === platformId);
+    await logAudit({ action: "sites_bulk_moved", entityType: "Site", description: `Moved ${ids.length} site(s) to ${target?.name || platformId}`, oldValue: ids, newValue: { platform_id: platformId } });
     setSelected(new Set());
   };
 
@@ -107,6 +111,7 @@ export default function Sites() {
 
     try {
       await base44.entities.Site.delete(siteId);
+      await logAudit({ action: "site_deleted", entityType: "Site", entityId: siteId, entityName: siteName, description: `Deleted site "${siteName}"` });
       reloadSites();
     } catch (err) {
       console.error("Failed to delete site:", err);
@@ -135,6 +140,20 @@ export default function Sites() {
           <p className="text-sm text-muted-foreground">{filtered.length} site{filtered.length !== 1 ? "s" : ""}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            className="border-amber-600/30 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 font-semibold"
+            onClick={() => navigate("/sop-studio")}
+          >
+            <FileSpreadsheet className="mr-1.5 h-4 w-4" /> Camera Review SOP
+          </Button>
+          <Button
+            variant="outline"
+            className="border-red-600/30 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 font-semibold"
+            onClick={() => navigate("/alert-reports")}
+          >
+            <Sparkles className="mr-1.5 h-4 w-4" /> Alert Report Studio
+          </Button>
           <Button variant="outline" onClick={() => setCsvModal(true)}>
             <FileSpreadsheet className="mr-1.5 h-4 w-4" /> Import / Export CSV
           </Button>

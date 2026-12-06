@@ -1,88 +1,92 @@
-# Docker Database Setup & Vercel Integration Guide
+# Docker Production Deployment & VMS Control Room Architecture
 
-This guide explains how to host your Maintenance Database locally using Docker and connect your Vercel deployment to it.
+This document describes the 24/7 containerized Docker deployment for the **Stallion Control Room Platform** and **CCTV Maintenance Database**.
 
 ---
 
-## 🐳 Quick Start: Running Local Docker Database
+## 🐳 Architecture Overview
 
-To build and start the Docker containerized backend API and database on your local computer:
+The platform runs as a resilient, multi-container Docker Compose stack configured with `restart: always`:
 
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ Docker Host: Local Workstation (Port 5173 / 5000)                           │
+│                                                                             │
+│  ┌──────────────────────────────┐        ┌──────────────────────────────┐  │
+│  │ cctv_maintenance_frontend    │        │ cctv_maintenance_api         │  │
+│  │ (Nginx :80 -> Host 5173)     │        │ (Node.js + Python :5000)     │  │
+│  │                              │        │                              │  │
+│  │ • SPA Static Assets          │        │ • Express.js REST API        │  │
+│  │ • Reverse Proxy /api/* ─────┼───────>│ • DSS VMS Bridge Engine      │  │
+│  │ • Control Room UI            │        │ • Neon PostgreSQL Database   │  │
+│  └──────────────────────────────┘        └──────────────┬───────────────┘  │
+└─────────────────────────────────────────────────────────┼───────────────────┘
+                                                          │ LAN HTTPS (:443)
+                                                          ▼
+                                             ┌───────────────────────────┐
+                                             │ Dahua DSS Professional    │
+                                             │ VMS Server (192.168.20.31)│
+                                             │ 200 Sites / 467 Plans     │
+                                             └───────────────────────────┘
+```
+
+---
+
+## 🚀 Quick Start: Starting & Managing Containers
+
+### 1. Start the Complete Stack
 ```bash
+cd "C:\Users\Stallion\Downloads\Maintenance-Database"
 docker-compose up -d --build
 ```
 
-The container starts the backend API on **`http://localhost:5000`** with persistent database storage in Docker volume `cctv_data`.
-
-### Verify Health Check
-Open your browser or terminal:
+### 2. Check Container Health & Status
 ```bash
-curl http://localhost:5000/api/health
+docker ps --filter "name=cctv"
 ```
+
 Expected output:
-```json
-{"status":"ok","service":"CCTV Maintenance Docker API"}
+```
+NAMES                       STATUS                    PORTS
+cctv_maintenance_frontend   Up (healthy)              0.0.0.0:5173->80/tcp
+cctv_maintenance_api        Up (healthy)              0.0.0.0:5000->5000/tcp
 ```
 
----
-
-## 🌐 Connecting Vercel Deployment to Your Local Docker Database
-
-Because Vercel runs on cloud infrastructure outside your local WiFi/Ethernet network, a Vercel-deployed website cannot directly reach `http://localhost:5000` on your PC. 
-
-To bridge Vercel to your local Docker container, use one of the two options below:
+### 3. Service URLs
+- **Central Control Room Web Portal**: [http://localhost:5173/control-room](http://localhost:5173/control-room)
+- **Local Network Web Portal**: `http://192.168.20.35:5173/control-room`
+- **Backend API & Health**: `http://localhost:5000/api/health`
+- **DSS VMS Integration Health**: `http://localhost:5000/api/dss/health`
 
 ---
 
-### Option 1: Expose Local Docker via Cloudflare Tunnel (Free & Secure - Recommended)
+## ⚙️ Container Configuration
 
-1. **Install Cloudflare Tunnel CLI (`cloudflared`)**:
-   - Windows: Download from [Cloudflare Docs](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) or run `winget install --id Cloudflare.cloudflared`.
+### `cctv_maintenance_api` (Backend)
+- **Base Image**: `node:20-alpine` with `python3`, `py3-requests`, and `py3-urllib3`.
+- **Port**: `5000:5000`
+- **Healthcheck**: Evaluates `http://localhost:5000/api/health` every 10 seconds.
+- **Environment**:
+  - `DATABASE_URL`: Cloud Neon PostgreSQL connection pool.
+  - `DSS_HOST`: `192.168.20.31`
+  - `DSS_PORT`: `443`
+  - `DSS_USERNAME`: `Charles`
+  - `DSS_CLIENT_TYPE`: `WINPC_V2`
+  - `PYTHON_BIN`: `python3`
 
-2. **Start a public tunnel to your Docker API**:
-   ```bash
-   cloudflared tunnel --url http://localhost:5000
-   ```
-3. Copy the generated public URL (e.g. `https://random-subdomain.trycloudflare.com`).
-
-4. **Configure Vercel Environment Variables**:
-   In your Vercel project settings (or `.env.local` / Vercel Dashboard):
-   * Add Environment Variable:
-     `VITE_API_URL` = `https://random-subdomain.trycloudflare.com/api`
-
----
-
-### Option 2: Expose Local Docker via ngrok
-
-1. **Start ngrok tunnel**:
-   ```bash
-   ngrok http 5000
-   ```
-2. Copy the generated `https://xxxx.ngrok-free.app` URL.
-
-3. **Configure Vercel Environment Variable**:
-   * Set `VITE_API_URL` = `https://xxxx.ngrok-free.app/api` in Vercel.
+### `cctv_maintenance_frontend` (Web UI & Nginx Gateway)
+- **Base Image**: Multi-stage build (`node:20-alpine` -> `nginx:alpine`).
+- **Port**: `5173:80`
+- **Reverse Proxy**: Automatically routes all `/api/*` requests internally to `http://cctv_backend:5000/api/`.
+- **Gzip & SPA Support**: Fallback routing ensures direct URL reloads (like `/control-room`) never return 404s.
 
 ---
 
-### Option 3: Deploy Backend Container to Free Cloud Host (Render / Railway / Fly.io)
+## 🔄 Stop or Restart
+```bash
+# Restart both containers
+docker-compose restart
 
-If you don't want your local PC to remain on, you can host the `server/Dockerfile` on Render, Railway, or Fly.io:
-1. Push this repository to GitHub.
-2. Create a Web Service on Railway or Render pointing to `server/Dockerfile`.
-3. Copy the deployed backend URL (e.g. `https://my-cctv-backend.up.railway.app/api`).
-4. Set `VITE_API_URL` on Vercel to point to that URL.
-
----
-
-## 🛠 Frontend Environment Config
-
-For local frontend development using the local Docker database:
-1. Create or edit `.env.local` in project root:
-   ```env
-   VITE_API_URL=http://localhost:5000/api
-   ```
-2. Run frontend:
-   ```bash
-   npm run dev
-   ```
+# Stop all containers
+docker-compose down
+```

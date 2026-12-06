@@ -1,7 +1,17 @@
 import express from 'express';
 import cors from 'cors';
+import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { getEntities, filterEntities, getEntityById, saveEntity, updateEntity, deleteEntity } from './db.js';
 import { seedDatabase } from './seed.js';
+import dssRouter from './dssRoutes.js';
+import alertReportRouter from './alertReportRoutes.js';
+import sopRouter from './sopRoutes.js';
+import lytehouseRouter from './lytehouseRoutes.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(__dirname, '.env') });
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -13,11 +23,108 @@ app.use(express.json({ limit: '50mb' }));
 app.use((req, res, next) => {
   const timestamp = new Date().toISOString();
   console.log(`[${timestamp}] ${req.method} ${req.path}`);
-  if (req.body && Object.keys(req.body).length > 0) {
-    console.log(`  Body: ${JSON.stringify(req.body).substring(0, 200)}...`);
-  }
   next();
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Universal Platform Activity Log Middleware
+// Captures every action performed by ANYONE on the platform (POST, PUT, PATCH, DELETE, Auth, DSS)
+// ─────────────────────────────────────────────────────────────────────────────
+app.use((req, res, next) => {
+  const method = req.method;
+  const path = req.path;
+
+  // Skip internal health checks, activity queries itself, and generic read-only GET listing
+  if (
+    path === '/api/health' ||
+    path === '/api/dss/health' ||
+    path === '/api/activity' ||
+    path.startsWith('/api/activity') ||
+    (method === 'GET' && path.startsWith('/api/entities')) ||
+    (method === 'GET' && path.startsWith('/api/dss/fleet') && !req.query.refresh) ||
+    !path.startsWith('/api/')
+  ) {
+    return next();
+  }
+
+  const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
+  const isImportantAction = method === 'GET' && (path === '/api/dss/sites' || path === '/api/dss/health-check');
+
+  if (!isMutating && !isImportantAction) {
+    return next();
+  }
+
+  const startMs = Date.now();
+
+  res.on('finish', () => {
+    const durationMs = Date.now() - startMs;
+    const userEmail = req.headers['x-user-email'] || req.body?.userEmail || req.body?.email || null;
+    const ipAddress = req.ip || req.connection?.remoteAddress || null;
+
+    setImmediate(async () => {
+      try {
+        let action = 'PLATFORM_ACTION';
+        let desc = `${method} ${path}`;
+
+        if (path.includes('/batch-arm')) {
+          action = 'DSS_BATCH_ARM';
+          desc = `Batch arming executed on ${req.body?.deviceCodes?.length || 'selected'} sites`;
+        } else if (path.includes('/batch-disarm')) {
+          action = 'DSS_BATCH_DISARM';
+          desc = `Batch disarming executed on ${req.body?.deviceCodes?.length || 'selected'} sites`;
+        } else if (path.includes('/arm')) {
+          action = 'DSS_SITE_ARM';
+          desc = `Site armed to 24/7 All-Period Template (${path.split('/')[4] || 'site'})`;
+        } else if (path.includes('/disarm')) {
+          action = 'DSS_SITE_DISARM';
+          desc = `Site disarmed to After Hours & WeekEn (${path.split('/')[4] || 'site'})`;
+        } else if (path.includes('/sync-to-db')) {
+          action = 'DSS_FLEET_SYNC';
+          desc = 'Fleet discovery sync: 200 devices updated in platform database';
+        } else if (path.includes('/create-ticket')) {
+          action = 'MAINTENANCE_TICKET_CREATED';
+          desc = `Maintenance ticket raised for ${req.body?.deviceName || req.body?.deviceCode || 'device'}`;
+        } else if (path.startsWith('/api/entities/')) {
+          const entity = path.split('/')[3];
+          action = `ENTITY_${method}_${entity?.toUpperCase()}`;
+          desc = `${method} on ${entity} ${req.body?.name || ''}`;
+        } else if (path.startsWith('/api/auth/')) {
+          action = `AUTH_${method}`;
+          desc = `User auth operation on ${path}`;
+        }
+
+        await saveEntity('ActivityLog', {
+          action,
+          description: desc,
+          method,
+          path,
+          status_code: res.statusCode,
+          user_email: userEmail || 'anonymous',
+          ip_address: ipAddress,
+          user_agent: req.headers['user-agent'] || null,
+          duration_ms: durationMs,
+          created_date: new Date().toISOString()
+        });
+      } catch (err) {
+        console.warn('[ActivityLog] Failed to write log entry:', err.message);
+      }
+    });
+  });
+
+  next();
+});
+
+// Mount DSS Control Room integration router (AFTER activity logger middleware)
+app.use('/api/dss', dssRouter);
+
+// Mount Stallion Alert Activity Reports router
+app.use('/api/alert-reports', alertReportRouter);
+
+// Mount Stallion Camera Review SOP router
+app.use('/api/sop', sopRouter);
+
+// Mount Lytehouse camera health router (MCP-backed, read-only)
+app.use('/api/lytehouse', lytehouseRouter);
 
 function sendError(res, err) {
   const status = err?.statusCode || err?.status || 500;
@@ -130,14 +237,17 @@ app.post('/api/auth/users', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
+    const existingUsers = await getEntities('User');
+    const isFirstUser = existingUsers.length === 0;
+
     const crypto = await import('crypto');
     const hash = crypto.createHash('sha256').update(password).digest('hex');
 
     const user = await saveEntity('User', {
       email: email.trim().toLowerCase(),
       full_name: full_name.trim(),
-      role,
-      status,
+      role: isFirstUser ? 'super_admin' : role,
+      status: isFirstUser ? 'active' : status,
       password_hash: hash
     });
 
@@ -220,6 +330,35 @@ app.delete('/api/sites/:id/permanent', async (req, res) => {
     const { id } = req.params;
     const result = await deleteEntity('Site', id);
     res.json(result);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Activity Log Query — GET /api/activity
+// Query params: limit (default 200), user (email filter), from (ISO date), to (ISO date)
+// ─────────────────────────────────────────────────────────────────────────────
+app.get('/api/activity', async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(req.query.limit || '200', 10), 1000);
+    const userFilter = req.query.user ? String(req.query.user).toLowerCase() : null;
+    const fromDate = req.query.from ? new Date(req.query.from) : null;
+    const toDate = req.query.to ? new Date(req.query.to) : null;
+
+    let logs = await getEntities('ActivityLog', '-created_date');
+
+    if (userFilter) {
+      logs = logs.filter(l => l.user_email && l.user_email.toLowerCase().includes(userFilter));
+    }
+    if (fromDate) {
+      logs = logs.filter(l => l.created_date && new Date(l.created_date) >= fromDate);
+    }
+    if (toDate) {
+      logs = logs.filter(l => l.created_date && new Date(l.created_date) <= toDate);
+    }
+
+    res.json(logs.slice(0, limit));
   } catch (err) {
     sendError(res, err);
   }

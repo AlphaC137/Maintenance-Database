@@ -13,6 +13,7 @@ import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ROLE_LABELS, ASSIGNABLE_ROLE_LABELS, isAdmin, isSuperAdmin, canEdit } from "@/lib/roles";
 import { useAuth } from "@/lib/AuthContext";
+import { logAudit } from "@/lib/audit";
 import { exportCSV } from "@/lib/export";
 import { importDatabaseIdeaCsvs, getImportSelection } from "@/lib/databaseImport";
 
@@ -55,6 +56,7 @@ export default function Settings() {
         status: 'active', 
         role: member.role || 'readonly' 
       });
+      await logAudit({ action: "user_approved", entityType: "User", entityId: member.id, entityName: member.email, description: `Approved user ${member.email}` });
     } catch (err) {
       console.error("Failed to approve user:", err);
       alert("Failed to approve user on server: " + err.message);
@@ -70,6 +72,7 @@ export default function Settings() {
     
     try {
       await base44.entities.User.delete(member.id);
+      await logAudit({ action: "user_rejected", entityType: "User", entityId: member.id, entityName: member.email, description: `Rejected registration for ${member.email}` });
     } catch (err) {
       console.error("Failed to reject user:", err);
     }
@@ -90,6 +93,7 @@ export default function Settings() {
 
     try {
       await base44.entities.User.update(member.id, { status: newStatus });
+      await logAudit({ action: newStatus === "disabled" ? "user_disabled" : "user_enabled", entityType: "User", entityId: member.id, entityName: member.email, oldValue: { status: member.status }, newValue: { status: newStatus }, description: `${newStatus === "disabled" ? "Disabled" : "Enabled"} user ${member.email}` });
     } catch (err) {
       console.error("Failed to update status:", err);
       alert("Failed to update status on server: " + err.message);
@@ -108,6 +112,7 @@ export default function Settings() {
 
     try {
       await base44.auth.deleteUser(member.id);
+      await logAudit({ action: "user_deleted", entityType: "User", entityId: member.id, entityName: member.email, description: `Deleted user ${member.email}` });
     } catch (err) {
       console.error("Failed to delete user:", err);
       alert("Failed to delete user from server: " + err.message);
@@ -368,6 +373,7 @@ export default function Settings() {
                                       // Optimistic role change
                                       setUsers((prev) => prev.map((u) => u.id === member.id ? { ...u, role } : u));
                                       await base44.entities.User.update(member.id, { role });
+                                      await logAudit({ action: "user_role_changed", entityType: "User", entityId: member.id, entityName: member.email, oldValue: { role: member.role }, newValue: { role }, description: `Changed role for ${member.email} to ${role}` });
                                       loadUsers();
                                     }}
                                   >
@@ -506,6 +512,7 @@ function CreateUserDialog({ open, onOpenChange, onUserCreated }) {
         role,
         status: 'active'
       });
+      await logAudit({ action: "user_created", entityType: "User", entityName: email, newValue: { role, status: "active" }, description: `Created user account for ${email}` });
 
       setFullName("");
       setEmail("");
@@ -644,6 +651,7 @@ function EditUserDialog({ user: editTarget, open, onOpenChange, onUserSaved }) {
         status,
         password: password.trim() || undefined
       });
+      await logAudit({ action: "user_updated", entityType: "User", entityId: editTarget.id, entityName: email, oldValue: { role: editTarget.role, status: editTarget.status }, newValue: { role, status }, description: `Updated account settings for ${email}` });
 
       onOpenChange(false);
       onUserSaved();

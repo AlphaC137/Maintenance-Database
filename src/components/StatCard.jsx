@@ -1,6 +1,7 @@
+import React, { memo } from "react";
 import { cn } from "@/lib/utils";
 
-export default function StatCard({ icon: Icon, label, value, tone = "primary", loading }) {
+function StatCard({ icon: Icon, label, value, tone = "primary", loading }) {
   const tones = {
     primary: "bg-primary/10 text-primary",
     emerald: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
@@ -23,3 +24,5 @@ export default function StatCard({ icon: Icon, label, value, tone = "primary", l
     </div>
   );
 }
+
+export default memo(StatCard);

@@ -1,19 +1,71 @@
 version: '3.8'
 
 services:
+  cctv_report_engine:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.report
+    container_name: cctv_report_engine
+    restart: always
+    ports:
+      - "5005:5005"
+    environment:
+      - PORT=5005
+      - REPORTS_DIR=/app/reports
+    volumes:
+      - C:\Users\Stallion\Downloads\reports:/app/reports
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5005/api/alert-reports/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   cctv_backend:
     build:
       context: ./server
       dockerfile: Dockerfile
     container_name: cctv_maintenance_api
+    restart: always
     ports:
       - "5000:5000"
-    volumes:
-      - cctv_data:/app/data
-    restart: unless-stopped
     environment:
       - PORT=5000
       - NODE_ENV=production
+      - PYTHON_BIN=python3
+      - REPORT_SERVICE_HOST=cctv_report_engine
+      - REPORT_SERVICE_PORT=5005
+      - DATABASE_URL=postgresql://neondb_owner:npg_3gUqLveE4tzJ@ep-restless-dream-au5oeev5-pooler.c-10.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require
+      - DSS_HOST=192.168.20.31
+      - DSS_PORT=443
+      - DSS_USERNAME=Charles
+      - DSS_PASSWORD=Stallion_2550
+      - DSS_CLIENT_TYPE=WINPC_V2
+      - LYTEHOUSE_MCP_DIR=/lytehouse-mcp
+    volumes:
+      - cctv_data:/app/data
+      - C:\Users\Stallion\lytehouse-mcp:/lytehouse-mcp:ro
+    depends_on:
+      cctv_report_engine:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5000/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  cctv_frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: cctv_maintenance_frontend
+    restart: always
+    ports:
+      - "5173:80"
+    depends_on:
+      cctv_backend:
+        condition: service_healthy
 
 volumes:
   cctv_data:

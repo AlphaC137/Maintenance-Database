@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Plus, Pencil, Archive, RotateCcw, Server, ArrowRightLeft, MapPin, Cctv } from "lucide-react";
+import { Plus, Pencil, Archive, RotateCcw, Server, ArrowRightLeft, MapPin } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
