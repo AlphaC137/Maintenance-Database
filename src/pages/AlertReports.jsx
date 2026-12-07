@@ -147,6 +147,12 @@ export default function AlertReports() {
   const handleFilesSelected = (files) => {
     if (!files || files.length === 0) return;
 
+    // A selected batch represents a new report run. Do not leave a previous
+    // PDF visible while the user is replacing its source data.
+    setReportResult(null);
+    setConfig(null);
+    setAnalysisResult(null);
+
     const newSlots = { ...slotFiles };
     const newPreviews = { ...slotPreviews };
 
@@ -197,19 +203,20 @@ export default function AlertReports() {
     });
   };
 
-  // Upload and auto-analyze all loaded slot files
+  // One-step workflow: upload, analyze and compile the branded PDF in one action.
   const analyzeUploads = async () => {
     const filesToUpload = Object.values(slotFiles).filter(Boolean);
-    if (filesToUpload.length === 0) {
+    if (filesToUpload.length !== REQUIRED_SLOTS.length) {
       toast({
-        title: "No Files Loaded",
-        description: "Please upload the dashboard screenshots and camera export spreadsheet.",
+        title: "Five Files Required",
+        description: "Add all 4 dashboard images and the camera ranking spreadsheet to generate the report.",
         variant: "destructive"
       });
       return;
     }
 
     setAnalyzing(true);
+    setReportResult(null);
     setGenerationProgress("Reading chart images and normalizing camera workbook…");
 
     try {
@@ -251,9 +258,38 @@ export default function AlertReports() {
         }
       }
 
+      // The report skill requires a complete, internally consistent config. The
+      // host service validates/extracts it before this request reaches the PDF builder.
+      setGenerating(true);
+      setGenerationProgress("Creating the Stallion branded PDF…");
+
+      const resultResponse = await fetch("/api/alert-reports/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: data.sessionId,
+          siteName: Object.keys(pre.site_share_pct || data.excelSummary?.sites || {})[0] || "Client",
+          config: pre
+        })
+      });
+
+      if (!resultResponse.ok) {
+        const err = await resultResponse.json();
+        throw new Error(err.error || "Generation failed");
+      }
+
+      const result = await resultResponse.json();
+      setReportResult(result);
+      loadHistory();
+      await logAudit({
+        action: "alert_report_created",
+        entityType: "Report",
+        entityName: result.sites?.[0] || result.reportId,
+        description: `Generated Alert Activity Report (${result.pageCount} pages, ${result.totalAlerts} alerts)`
+      });
       toast({
-        title: "Analysis Complete",
-        description: `Auto-extracted data for ${data.excelSummary?.total_alerts || 'report'} alerts across ${Object.keys(data.excelSummary?.sites || {}).length || 1} site(s).`
+        title: "Report Generated",
+        description: `${result.filename} is ready to view or download.`
       });
     } catch (err) {
       console.error("Analysis error:", err);
@@ -264,6 +300,7 @@ export default function AlertReports() {
       });
     } finally {
       setAnalyzing(false);
+      setGenerating(false);
       setGenerationProgress("");
     }
   };
@@ -411,10 +448,10 @@ export default function AlertReports() {
                 <div>
                   <CardTitle className="text-base font-semibold flex items-center gap-2">
                     <UploadCloud className="h-4 w-4 text-primary" />
-                    Step 1: Upload Input Artifacts ({filledCount} of 5 Ready)
+                    Upload the 5 report files ({filledCount} of 5 Ready)
                   </CardTitle>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Drag and drop all 4 monitoring dashboard screenshots and the camera ranking export spreadsheet together or into their slots.
+                    Add the 4 dashboard screenshots and 1 camera ranking spreadsheet. Then press Generate - there is no separate analysis or configuration step.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -437,16 +474,16 @@ export default function AlertReports() {
                   <Button
                     size="sm"
                     onClick={analyzeUploads}
-                    disabled={filledCount === 0 || analyzing}
+                    disabled={filledCount !== REQUIRED_SLOTS.length || analyzing || generating}
                     className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold gap-1.5 shadow-sm"
                   >
-                    {analyzing ? (
+                    {analyzing || generating ? (
                       <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Analyzing…
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> {generationProgress || "Generating…"}
                       </>
                     ) : (
                       <>
-                        <Sparkles className="h-3.5 w-3.5" /> Auto-Analyze Inputs
+                        <Sparkles className="h-3.5 w-3.5" /> Generate Branded PDF
                       </>
                     )}
                   </Button>
@@ -555,17 +592,17 @@ export default function AlertReports() {
           </Card>
 
           {/* Section 2: Review & Parameter Confirmation */}
-          {config && (
+          {config && !reportResult && !generating && (
             <Card className="border-border bg-card shadow-sm">
               <CardHeader className="border-b border-border bg-muted/20 pb-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <CardTitle className="text-base font-semibold flex items-center gap-2">
                       <Sliders className="h-4 w-4 text-red-600" />
-                      Step 2: Review & Confirm Auto-Extracted Parameters
+                      Advanced correction (only needed if automatic generation could not complete)
                     </CardTitle>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Verify auto-detected client site, date range, and daily volume before generating the report.
+                      The standard flow is one click. Use these fields only to resolve an upload or extraction issue.
                     </p>
                   </div>
                   <Button

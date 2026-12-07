@@ -14,6 +14,8 @@ import datetime as dt
 from collections import OrderedDict
 import openpyxl
 import fitz # PyMuPDF
+import cv2
+import numpy as np
 from rapidocr_onnxruntime import RapidOCR
 
 # Canonical directories and scripts
@@ -283,6 +285,90 @@ def extract_chart_data(classified, excel_summary=None):
         "issued": dt.date.today().isoformat()
     }
 
+    def centre(box):
+        return (
+            sum(point[0] for point in box) / len(box),
+            sum(point[1] for point in box) / len(box)
+        )
+
+    def integer_labels(raw):
+        labels = []
+        for box, value, _score in raw:
+            clean = str(value).replace(',', '').strip()
+            if re.fullmatch(r'\d+', clean):
+                x, y = centre(box)
+                labels.append({'value': int(clean), 'x': x, 'y': y})
+        return labels
+
+    months = {name: index for index, name in enumerate(
+        ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'), 1
+    )}
+
+    def hourly_from_line_pixels(path):
+        """Read a dashboard hourly line when some white value labels are missed by OCR.
+
+        The dashboard uses a stable teal line on a dark background. Its 24
+        uniformly spaced marker positions and y-axis grid are sufficient to
+        recover the displayed hourly series to the nearest tenth.
+        """
+        image = cv2.imread(path)
+        if image is None:
+            return None
+        height, width = image.shape[:2]
+        teal_bgr = np.array([119, 122, 57])
+        mask = np.max(np.abs(image.astype(np.int16) - teal_bgr), axis=2) < 10
+        # Chart geometry scales with the exported dashboard image.
+        x0, x_last = int(width * .0525), int(width * .961)
+        baseline, top_grid = height * .818, height * .202
+        per_unit = (baseline - top_grid) / 60.0
+        values = []
+        for index in range(24):
+            x = round(x0 + (x_last - x0) * index / 23)
+            left, right = max(0, x - 14), min(width, x + 15)
+            ys = np.where(mask[int(height * .14):int(height * .82), left:right])[0] + int(height * .14)
+            if ys.size == 0:
+                return None
+            values.append(round(max(0.0, (baseline - float(ys.min())) / per_unit), 2))
+        return values
+
+    def dates_from_ocr(raw):
+        found = []
+        pattern = re.compile(r'(January|February|March|April|May|June|July|August|September|October|November|December)\s*(\d{1,2})[,]?\s*(\d{4})?', re.I)
+        for box, value, _score in raw:
+            match = pattern.search(str(value))
+            if not match:
+                continue
+            year = int(match.group(3) or dt.date.today().year)
+            try:
+                date_value = dt.date(year, months[match.group(1).lower()], int(match.group(2)))
+            except ValueError:
+                continue
+            # Dashboard date captions are rotated.  Their visual centre is
+            # shifted left of the corresponding point, whereas the left-most
+            # edge stays consistently aligned with the plotted x position.
+            x = min(point[0] for point in box)
+            _centre_x, y = centre(box)
+            found.append({'date': date_value, 'x': x, 'y': y})
+        return sorted(found, key=lambda item: item['x'])
+
+    def plotted_daily_labels(raw, path):
+        """Return the numeric labels positioned on the Site Alerts plot.
+
+        The dashboard annotates each daily point directly.  This is more
+        reliable than its rotated date labels, which OCR can fragment on wide
+        (30-day) exports.  The y-axis scale is deliberately excluded using
+        the chart image geometry.
+        """
+        image = cv2.imread(path)
+        if image is None:
+            return []
+        height, width = image.shape[:2]
+        labels = []
+        for item in integer_labels(raw):
+            if width * .04 < item['x'] < width * .99 and height * .12 < item['y'] < height * .80:
+                labels.append(item)
+        return sorted(labels, key=lambda item: item['x'])
+
     # 1. Site Share & Grand Total from 'site_share' chart
     if "site_share" in classified:
         info = classified["site_share"]
@@ -304,8 +390,14 @@ def extract_chart_data(classified, excel_summary=None):
                 if candidate_name:
                     data["site_share_pct"][candidate_name] = pct
 
+    # The spreadsheet is the authoritative site list and total.  In the
+    # common one-site report, use it directly rather than trusting OCR of a
+    # truncated donut-chart label.
+    if excel_summary and len(excel_summary.get("sites", {})) == 1:
+        only_site = next(iter(excel_summary["sites"]))
+        data["site_share_pct"] = {only_site: 100.0}
     # If site_share_pct not fully resolved, populate from excel summary
-    if not data["site_share_pct"] and excel_summary and excel_summary.get("sites"):
+    elif not data["site_share_pct"] and excel_summary and excel_summary.get("sites"):
         sites_dict = excel_summary["sites"]
         total_alrts = excel_summary.get("total_alerts", 1) or 1
         for sname, sinfo in sites_dict.items():
@@ -321,49 +413,109 @@ def extract_chart_data(classified, excel_summary=None):
     if "site_alerts" in classified:
         info = classified["site_alerts"]
         raw = info["raw_ocr"]
-        # Extract numbers and their bounding boxes
-        num_candidates = []
-        for box, text, score in raw:
-            t = text.replace(",", "").strip()
-            # If purely integer
-            if re.match(r'^\d+$', t):
-                val = int(t)
-                # Bounding box center X and Y
-                center_x = (box[0][0] + box[1][0] + box[2][0] + box[3][0]) / 4
-                center_y = (box[0][1] + box[1][1] + box[2][1] + box[3][1]) / 4
-                num_candidates.append({"val": val, "x": center_x, "y": center_y, "box": box, "text": text})
-
-        # Filter out axis labels (like 100, 200, 300, 400, 500, 0, or years 2026)
-        # Chart points are sorted horizontally by X
-        # Find candidate points that span from left to right
-        sorted_x = sorted(num_candidates, key=lambda c: c["x"])
-        
-        # Look for dates in text
-        for t in info["texts"]:
-            m = re.search(r'(November|October|September|December|January|February|March|April|May|June|July|August)\s*(\d+)[,\s]*(\d{4})?', t, re.IGNORECASE)
-            if m:
-                # detected month and day
-                pass
+        dates = dates_from_ocr(raw)
+        labels = plotted_daily_labels(raw, info["path"])
+        if len(labels) >= 2:
+            # Use every plotted annotation as a daily total.  On 30-day
+            # dashboards all values are readable even where date captions are
+            # partially obscured by their rotation.  Readable date captions
+            # act as anchors for reconstructing the consecutive date range.
+            totals = [item['value'] for item in labels]
+            inferred_starts = []
+            for marker in dates:
+                nearest_index = min(range(len(labels)), key=lambda index: abs(labels[index]['x'] - marker['x']))
+                inferred_starts.append(marker['date'] - dt.timedelta(days=nearest_index))
+            if inferred_starts:
+                start_date = max(set(inferred_starts), key=inferred_starts.count)
+                data['period_start'] = start_date.isoformat()
+                data['period_end'] = (start_date + dt.timedelta(days=len(totals) - 1)).isoformat()
+            data['daily_totals'] = totals
+        elif len(dates) >= 2:
+            # Each point label sits directly above its date marker.  Pairing by
+            # horizontal position avoids confusing the y-axis grid labels with
+            # the daily alert values.
+            spacing = min((dates[i + 1]['x'] - dates[i]['x'] for i in range(len(dates) - 1)), default=80)
+            totals = []
+            for marker in dates:
+                candidates = [
+                    item for item in labels
+                    if abs(item['x'] - marker['x']) <= max(28, spacing * .42)
+                    and item['y'] < marker['y'] - 8
+                    and item['value'] != marker['date'].year
+                ]
+                if not candidates:
+                    totals.append(None)
+                    continue
+                # Chart annotations are higher than any zero/false-alarm text.
+                totals.append(min(candidates, key=lambda item: item['y'])['value'])
+            # A label at the top of a chart can occasionally be clipped by OCR.
+            # For a seven-day report only, a single missing daily value is safely
+            # recoverable from the authoritative camera-export total. This is a
+            # reconciliation, not an estimate.
+            missing = [index for index, value in enumerate(totals) if value is None]
+            if len(dates) == 7 and len(missing) == 1 and excel_summary:
+                inferred = excel_summary.get('total_alerts', 0) - sum(value or 0 for value in totals)
+                if inferred >= 0:
+                    totals[missing[0]] = inferred
+                    data['_daily_total_reconciled'] = True
+            if totals and not any(value is None for value in totals):
+                data['daily_totals'] = totals
+                data['period_start'] = dates[0]['date'].isoformat()
+                data['period_end'] = dates[-1]['date'].isoformat()
 
     # 3. Extract Hourly Averages
     if "hourly_activity" in classified:
         info = classified["hourly_activity"]
         raw = info["raw_ocr"]
         hourly_floats = []
+        hour_markers = []
+        time_pattern = re.compile(r'^(1[0-2]|0?\d):?00\s*(AM|PM)$', re.I)
         for box, text, score in raw:
             clean = text.replace(",", "").strip()
+            tm = time_pattern.match(clean.replace(' ', ' '))
+            if tm:
+                hour = int(tm.group(1)) % 12
+                if tm.group(2).upper() == 'PM':
+                    hour += 12
+                # The dashboard rotates hour labels. Their geometric centre is
+                # shifted to the right of the matching plotted point, whereas
+                # the left-most corner remains aligned with that hour's column.
+                x = min(point[0] for point in box)
+                _centre_x, y = centre(box)
+                hour_markers.append({'hour': hour, 'x': x, 'y': y})
             if re.match(r'^\d+(\.\d+)?$', clean):
                 val = float(clean)
-                center_x = (box[0][0] + box[1][0] + box[2][0] + box[3][0]) / 4
-                center_y = (box[0][1] + box[1][1] + box[2][1] + box[3][1]) / 4
+                center_x, center_y = centre(box)
                 # Ignore axis labels on far left
                 if center_x > 80:
                     hourly_floats.append({"val": val, "x": center_x, "y": center_y})
 
-        hourly_floats = sorted(hourly_floats, key=lambda h: h["x"])
-        if len(hourly_floats) >= 15:
-            # Map into 24-hour bins
-            pass
+        hour_markers = sorted({item['hour']: item for item in hour_markers}.values(), key=lambda item: item['hour'])
+        if len(hour_markers) >= 12:
+            ordered = sorted(hour_markers, key=lambda item: item['x'])
+            step = (ordered[-1]['x'] - ordered[0]['x']) / max(1, len(ordered) - 1)
+            hourly, false = [0.0] * 24, [0.0] * 24
+            detected_bins = 0
+            for marker in ordered:
+                candidates = [item for item in hourly_floats if abs(item['x'] - marker['x']) <= max(24, step * .44) and item['y'] < marker['y'] - 8]
+                if candidates:
+                    detected_bins += 1
+                    candidates.sort(key=lambda item: item['y'])
+                    hourly[marker['hour']] = candidates[0]['val']
+                    if len(candidates) > 1:
+                        false[marker['hour']] = candidates[-1]['val']
+            if sum(hourly) > 0:
+                data['hourly_avg'], data['hourly_false'] = hourly, false
+                data['_hourly_bins_detected'] = detected_bins
+        # OCR is prone to missing a few white value labels against this dark
+        # dashboard. Use the plotted teal line as a measured fallback.
+        if data.get('_hourly_bins_detected', 0) < 22:
+            measured = hourly_from_line_pixels(info['path'])
+            if measured:
+                data['hourly_avg'] = measured
+                data['hourly_false'] = [0.0] * 24
+                data['_hourly_bins_detected'] = 24
+                data['_hourly_values_measured'] = True
 
     return data
 

@@ -69,6 +69,13 @@ def health():
 
 @app.post("/api/alert-reports/upload-and-analyze")
 async def upload_and_analyze(files: List[UploadFile] = File(...)):
+    image_count = sum(1 for file in files if (file.filename or '').lower().endswith(('.png', '.jpg', '.jpeg')))
+    excel_count = sum(1 for file in files if (file.filename or '').lower().endswith('.xlsx'))
+    if image_count != 4 or excel_count != 1 or len(files) != 5:
+        raise HTTPException(
+            status_code=400,
+            detail='Upload exactly 4 dashboard chart images and 1 .xlsx camera ranking spreadsheet.'
+        )
     session_id = f"session_{dt.date.today().strftime('%Y%m%d')}_{uuid.uuid4().hex[:8]}"
     session_folder = os.path.join(UPLOADS_DIR, session_id)
     os.makedirs(session_folder, exist_ok=True)
@@ -108,6 +115,16 @@ async def upload_and_analyze(files: List[UploadFile] = File(...)):
     # Step 3: Extract structured data from charts and reconcile with Excel
     extracted = extract_chart_data(classified, excel_summary)
 
+    expected_charts = {'site_alerts', 'site_share', 'hourly_activity', 'dow_averages'}
+    missing_charts = expected_charts - set(classified)
+    if missing_charts:
+        raise HTTPException(
+            status_code=422,
+            detail='Could not identify: ' + ', '.join(sorted(missing_charts)) + '. Ensure all four original dashboard screenshots are included.'
+        )
+    if not excel_summary or excel_summary.get('error'):
+        raise HTTPException(status_code=422, detail=f"Could not read camera spreadsheet: {(excel_summary or {}).get('error', 'unknown error')}")
+
     # If period dates are not yet set, default to past 7 days (or 14 days if two-week data)
     today = dt.date.today()
     if not extracted.get("period_end"):
@@ -115,6 +132,24 @@ async def upload_and_analyze(files: List[UploadFile] = File(...)):
     if not extracted.get("period_start"):
         # default to 7 days prior
         extracted["period_start"] = (today - dt.timedelta(days=6)).isoformat()
+
+    daily_totals = extracted.get('daily_totals') or []
+    expected_days = (dt.date.fromisoformat(extracted['period_end']) - dt.date.fromisoformat(extracted['period_start'])).days + 1
+    if len(daily_totals) != expected_days or not daily_totals:
+        raise HTTPException(
+            status_code=422,
+            detail='The daily totals could not be read reliably from the Site Alerts chart. Upload the original high-resolution dashboard screenshot.'
+        )
+    if extracted.get('_hourly_bins_detected', 0) < 22:
+        raise HTTPException(
+            status_code=422,
+            detail='The hourly averages could not be read reliably from every hour on the Hourly Activity Breakdown chart. Upload the original high-resolution dashboard screenshot.'
+        )
+    if expected_days == 7 and sum(daily_totals) != excel_summary.get('total_alerts'):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Dashboard daily total ({sum(daily_totals):,}) does not reconcile with camera export ({excel_summary.get('total_alerts', 0):,})."
+        )
 
     # Prepopulate camera_period if empty
     if not extracted.get("camera_period") and extracted.get("period_start") and extracted.get("period_end"):
